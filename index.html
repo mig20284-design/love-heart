@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Love Heart</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #000;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #heart {
+      position: relative;
+      width: min(96vw, 460px);
+      aspect-ratio: 1.08 / 1;
+    }
+    .word {
+      position: absolute;
+      white-space: nowrap;
+      font-size: clamp(6px, 2vw, 9.5px);
+      font-weight: 500;
+      line-height: 1;
+      transform: translate(-50%, -50%) scale(0.85);
+      opacity: 0;
+      color: #a11226;
+      transition: opacity 0.6s ease, transform 0.6s ease, color 0.8s ease, text-shadow 0.8s ease;
+    }
+    .word.visible {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    .word.bright {
+      color: #ff2b4a;
+      text-shadow: 0 0 6px rgba(255, 43, 74, 0.7);
+    }
+    .word.white {
+      color: #ffe9ec;
+      text-shadow: 0 0 8px rgba(255, 220, 225, 0.85);
+    }
+    .word.dim {
+      color: #6b0d1b;
+      text-shadow: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="heart"></div>
+  <script>
+    const phrases = [
+      "Я тебя люблю", "I love you", "Te amo", "Ti amo", "Je t'aime",
+      "Ich liebe dich", "Eu te amo", "Seni seviyorum", "Jag älskar dig",
+      "Kocham cię", "Ik hou van jou", "Aku cinta kamu", "Anh yêu em",
+      "Σ' αγαπώ", "사랑해", "我爱你", "愛してる", "ฉันรักเธอ",
+      "मैं तुमसे प्यार करता हूँ"
+    ];
+
+    const container = document.getElementById("heart");
+    const rect = container.getBoundingClientRect();
+    const W = rect.width;
+    const H = rect.height;
+
+    const ROWS = 21;
+    const inHeart = (x, y) => Math.pow(x * x + y * y - 1, 3) - x * x * Math.pow(y, 3) <= 0;
+
+    // Скрытый элемент для точного измерения ширины фраз
+    const measure = document.createElement("span");
+    measure.className = "word";
+    measure.style.visibility = "hidden";
+    container.appendChild(measure);
+    const widthCache = new Map();
+    const getWordWidth = (text) => {
+      if (widthCache.has(text)) return widthCache.get(text);
+      measure.textContent = text;
+      const w = measure.getBoundingClientRect().width;
+      widthCache.set(text, w);
+      return w;
+    };
+
+    const items = [];
+    const xMin = -1.25, xMax = 1.25;
+    const yTop = 1.22, yBottom = -1.04;
+
+    for (let r = 0; r < ROWS; r++) {
+      const y = yTop - (r / (ROWS - 1)) * (yTop - yBottom);
+      const topPx = (r / (ROWS - 1)) * (H * 0.92) + H * 0.04;
+
+      const segments = [];
+      let start = null;
+      const STEPS = 200;
+      for (let i = 0; i <= STEPS; i++) {
+        const x = xMin + (i / STEPS) * (xMax - xMin);
+        const inside = i < STEPS && inHeart(x, y);
+        if (inside && start === null) start = x;
+        if (!inside && start !== null) {
+          segments.push([start, xMin + ((i - 1) / STEPS) * (xMax - xMin)]);
+          start = null;
+        }
+      }
+
+      for (const [sX, eX] of segments) {
+        const leftPx = ((sX - xMin) / (xMax - xMin)) * W;
+        const rightPx = ((eX - xMin) / (xMax - xMin)) * W;
+        const segW = rightPx - leftPx;
+        if (segW < 24) continue;
+
+        const chosen = [];
+        let used = 0;
+        const gap = Math.max(4, W * 0.014);
+        let attempts = 0;
+
+        while (attempts < 25) {
+          const text = phrases[Math.floor(Math.random() * phrases.length)];
+          const w = getWordWidth(text);
+          const need = chosen.length === 0 ? w : used + gap + w;
+          if (need <= segW) {
+            chosen.push({ text, w });
+            used = need;
+          } else {
+            attempts++;
+          }
+        }
+        if (chosen.length === 0) {
+          const fallback = "Te amo";
+          const w = getWordWidth(fallback);
+          if (w <= segW + 10) chosen.push({ text: fallback, w });
+        }
+
+        let cursor = leftPx + (segW - used) / 2;
+        chosen.forEach((entry, j) => {
+          const cx = cursor + entry.w / 2;
+          cursor += entry.w + gap;
+          const normX = xMin + (cx / W) * (xMax - xMin);
+          const cw = (Math.PI / 2 - Math.atan2(y - 0.25, normX) + 2 * Math.PI) % (2 * Math.PI);
+          const isEdge = r <= 2 || r >= ROWS - 3 || j === 0 || j === chosen.length - 1;
+
+          const el = document.createElement("span");
+          el.className = "word";
+          el.textContent = entry.text;
+          el.style.left = `${cx}px`;
+          el.style.top = `${topPx}px`;
+          container.appendChild(el);
+          items.push({ el, isEdge, cw });
+        });
+      }
+    }
+    measure.remove();
+
+    // Сначала контур по часовой стрелке, затем заполнение внутри
+    items.sort((a, b) => {
+      if (a.isEdge !== b.isEdge) return a.isEdge ? -1 : 1;
+      return a.cw - b.cw;
+    });
+
+    const colorClasses = ["", "bright", "white", "dim"];
+    items.forEach((item, idx) => {
+      setTimeout(() => {
+        item.el.classList.add("visible");
+        const rnd = Math.random();
+        if (rnd < 0.14) item.el.classList.add("white");
+        else if (rnd < 0.42) item.el.classList.add("bright");
+        else if (rnd < 0.7) item.el.classList.add("dim");
+      }, 200 + idx * 55);
+    });
+
+    // Переливание цветов после появления
+    setInterval(() => {
+      for (let k = 0; k < 6; k++) {
+        const pick = items[Math.floor(Math.random() * items.length)];
+        if (!pick || !pick.el.classList.contains("visible")) continue;
+        pick.el.classList.remove("bright", "white", "dim");
+        const c = colorClasses[Math.floor(Math.random() * colorClasses.length)];
+        if (c) pick.el.classList.add(c);
+      }
+    }, 450);
+  </script>
+</body>
+</html>
