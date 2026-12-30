@@ -2,34 +2,62 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Love Heart</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
       background: #000;
+      overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    body {
       min-height: 100dvh;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: hidden;
+      background: radial-gradient(circle at 50% 48%, rgba(161, 18, 38, 0.22) 0%, rgba(45, 4, 12, 0.14) 38%, #000 72%);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     #heart {
       position: relative;
-      width: min(96vw, 460px);
-      aspect-ratio: 1.08 / 1;
+      width: min(94vw, 82dvh, 460px);
+      aspect-ratio: 1.06 / 1;
+      will-change: transform;
+    }
+    #heart.beating {
+      animation: heartbeat 2.4s ease-in-out infinite;
+    }
+    @keyframes heartbeat {
+      0%, 100% { transform: scale(1); }
+      14% { transform: scale(1.03); }
+      28% { transform: scale(1); }
+      42% { transform: scale(1.02); }
+      70% { transform: scale(1); }
     }
     .word {
       position: absolute;
       white-space: nowrap;
-      font-size: clamp(6px, 2vw, 9.5px);
+      font-size: clamp(7.5px, 2.25vw, 10.5px);
       font-weight: 500;
       line-height: 1;
-      transform: translate(-50%, -50%) scale(0.85);
+      letter-spacing: 0.01em;
+      transform: translate(-50%, -50%) scale(0.8);
       opacity: 0;
       color: #a11226;
-      transition: opacity 0.6s ease, transform 0.6s ease, color 0.8s ease, text-shadow 0.8s ease;
+      transition: opacity 0.55s ease, transform 0.55s ease, color 0.75s ease, text-shadow 0.75s ease;
     }
     .word.visible {
       opacity: 1;
@@ -37,11 +65,11 @@
     }
     .word.bright {
       color: #ff2b4a;
-      text-shadow: 0 0 6px rgba(255, 43, 74, 0.7);
+      text-shadow: 0 0 8px rgba(255, 43, 74, 0.8);
     }
     .word.white {
       color: #ffe9ec;
-      text-shadow: 0 0 8px rgba(255, 220, 225, 0.85);
+      text-shadow: 0 0 10px rgba(255, 220, 225, 0.9);
     }
     .word.dim {
       color: #6b0d1b;
@@ -52,6 +80,15 @@
 <body>
   <div id="heart"></div>
   <script>
+    // Telegram Mini App integration
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor("#000000");
+      if (tg.setBackgroundColor) tg.setBackgroundColor("#000000");
+    }
+
     const phrases = [
       "Я тебя люблю", "I love you", "Te amo", "Ti amo", "Je t'aime",
       "Ich liebe dich", "Eu te amo", "Seni seviyorum", "Jag älskar dig",
@@ -61,123 +98,170 @@
     ];
 
     const container = document.getElementById("heart");
-    const rect = container.getBoundingClientRect();
-    const W = rect.width;
-    const H = rect.height;
-
-    const ROWS = 21;
     const inHeart = (x, y) => Math.pow(x * x + y * y - 1, 3) - x * x * Math.pow(y, 3) <= 0;
+    const colorClasses = ["", "bright", "white", "dim"];
 
-    // Скрытый элемент для точного измерения ширины фраз
-    const measure = document.createElement("span");
-    measure.className = "word";
-    measure.style.visibility = "hidden";
-    container.appendChild(measure);
-    const widthCache = new Map();
-    const getWordWidth = (text) => {
-      if (widthCache.has(text)) return widthCache.get(text);
-      measure.textContent = text;
-      const w = measure.getBoundingClientRect().width;
-      widthCache.set(text, w);
-      return w;
-    };
+    let timers = [];
+    let shimmerInterval = null;
+    let items = [];
+    let lastW = 0;
 
-    const items = [];
-    const xMin = -1.25, xMax = 1.25;
-    const yTop = 1.22, yBottom = -1.04;
-
-    for (let r = 0; r < ROWS; r++) {
-      const y = yTop - (r / (ROWS - 1)) * (yTop - yBottom);
-      const topPx = (r / (ROWS - 1)) * (H * 0.92) + H * 0.04;
-
-      const segments = [];
-      let start = null;
-      const STEPS = 200;
-      for (let i = 0; i <= STEPS; i++) {
-        const x = xMin + (i / STEPS) * (xMax - xMin);
-        const inside = i < STEPS && inHeart(x, y);
-        if (inside && start === null) start = x;
-        if (!inside && start !== null) {
-          segments.push([start, xMin + ((i - 1) / STEPS) * (xMax - xMin)]);
-          start = null;
-        }
+    function clearAnimation() {
+      timers.forEach(clearTimeout);
+      timers = [];
+      if (shimmerInterval) {
+        clearInterval(shimmerInterval);
+        shimmerInterval = null;
       }
+      container.classList.remove("beating");
+      container.innerHTML = "";
+      items = [];
+    }
 
-      for (const [sX, eX] of segments) {
-        const leftPx = ((sX - xMin) / (xMax - xMin)) * W;
-        const rightPx = ((eX - xMin) / (xMax - xMin)) * W;
-        const segW = rightPx - leftPx;
-        if (segW < 24) continue;
+    function buildHeart() {
+      const rect = container.getBoundingClientRect();
+      const W = rect.width;
+      const H = rect.height;
+      if (W < 40 || H < 40) return;
+      if (Math.abs(W - lastW) < 4 && items.length > 0) return;
+      lastW = W;
 
-        const chosen = [];
-        let used = 0;
-        const gap = Math.max(4, W * 0.014);
-        let attempts = 0;
+      clearAnimation();
 
-        while (attempts < 25) {
-          const text = phrases[Math.floor(Math.random() * phrases.length)];
-          const w = getWordWidth(text);
-          const need = chosen.length === 0 ? w : used + gap + w;
-          if (need <= segW) {
-            chosen.push({ text, w });
-            used = need;
-          } else {
-            attempts++;
+      const ROWS = W < 360 ? 19 : 21;
+
+      const measure = document.createElement("span");
+      measure.className = "word";
+      measure.style.visibility = "hidden";
+      container.appendChild(measure);
+      const widthCache = new Map();
+      const getWordWidth = (text) => {
+        if (widthCache.has(text)) return widthCache.get(text);
+        measure.textContent = text;
+        const w = measure.getBoundingClientRect().width;
+        widthCache.set(text, w);
+        return w;
+      };
+
+      const xMin = -1.25, xMax = 1.25;
+      const yTop = 1.22, yBottom = -1.04;
+
+      for (let r = 0; r < ROWS; r++) {
+        const y = yTop - (r / (ROWS - 1)) * (yTop - yBottom);
+        const topPx = (r / (ROWS - 1)) * (H * 0.92) + H * 0.04;
+
+        const segments = [];
+        let start = null;
+        const STEPS = 200;
+        for (let i = 0; i <= STEPS; i++) {
+          const x = xMin + (i / STEPS) * (xMax - xMin);
+          const inside = i < STEPS && inHeart(x, y);
+          if (inside && start === null) start = x;
+          if (!inside && start !== null) {
+            segments.push([start, xMin + ((i - 1) / STEPS) * (xMax - xMin)]);
+            start = null;
           }
         }
-        if (chosen.length === 0) {
-          const fallback = "Te amo";
-          const w = getWordWidth(fallback);
-          if (w <= segW + 10) chosen.push({ text: fallback, w });
+
+        for (const [sX, eX] of segments) {
+          const leftPx = ((sX - xMin) / (xMax - xMin)) * W;
+          const rightPx = ((eX - xMin) / (xMax - xMin)) * W;
+          const segW = rightPx - leftPx;
+          if (segW < 22) continue;
+
+          const chosen = [];
+          let used = 0;
+          const gap = Math.max(4, W * 0.014);
+          let attempts = 0;
+
+          while (attempts < 25) {
+            const text = phrases[Math.floor(Math.random() * phrases.length)];
+            const w = getWordWidth(text);
+            const need = chosen.length === 0 ? w : used + gap + w;
+            if (need <= segW) {
+              chosen.push({ text, w });
+              used = need;
+            } else {
+              attempts++;
+            }
+          }
+          if (chosen.length === 0) {
+            const fallback = "Te amo";
+            const w = getWordWidth(fallback);
+            if (w <= segW + 10) chosen.push({ text: fallback, w });
+          }
+
+          let cursor = leftPx + (segW - used) / 2;
+          chosen.forEach((entry, j) => {
+            const cx = cursor + entry.w / 2;
+            cursor += entry.w + gap;
+            const normX = xMin + (cx / W) * (xMax - xMin);
+            const cw = (Math.PI / 2 - Math.atan2(y - 0.25, normX) + 2 * Math.PI) % (2 * Math.PI);
+            const isEdge = r <= 2 || r >= ROWS - 3 || j === 0 || j === chosen.length - 1;
+
+            const el = document.createElement("span");
+            el.className = "word";
+            el.textContent = entry.text;
+            el.style.left = `${cx}px`;
+            el.style.top = `${topPx}px`;
+            container.appendChild(el);
+            items.push({ el, isEdge, cw });
+          });
         }
-
-        let cursor = leftPx + (segW - used) / 2;
-        chosen.forEach((entry, j) => {
-          const cx = cursor + entry.w / 2;
-          cursor += entry.w + gap;
-          const normX = xMin + (cx / W) * (xMax - xMin);
-          const cw = (Math.PI / 2 - Math.atan2(y - 0.25, normX) + 2 * Math.PI) % (2 * Math.PI);
-          const isEdge = r <= 2 || r >= ROWS - 3 || j === 0 || j === chosen.length - 1;
-
-          const el = document.createElement("span");
-          el.className = "word";
-          el.textContent = entry.text;
-          el.style.left = `${cx}px`;
-          el.style.top = `${topPx}px`;
-          container.appendChild(el);
-          items.push({ el, isEdge, cw });
-        });
       }
+      measure.remove();
+
+      // Сначала контур по часовой стрелке, затем заполнение внутри
+      items.sort((a, b) => {
+        if (a.isEdge !== b.isEdge) return a.isEdge ? -1 : 1;
+        return a.cw - b.cw;
+      });
+
+      const stepDelay = Math.max(32, Math.min(55, Math.round(4200 / Math.max(1, items.length))));
+      items.forEach((item, idx) => {
+        const t = setTimeout(() => {
+          item.el.classList.add("visible");
+          const rnd = Math.random();
+          if (rnd < 0.14) item.el.classList.add("white");
+          else if (rnd < 0.42) item.el.classList.add("bright");
+          else if (rnd < 0.7) item.el.classList.add("dim");
+        }, 150 + idx * stepDelay);
+        timers.push(t);
+      });
+
+      const totalAppearMs = 150 + items.length * stepDelay + 400;
+      timers.push(setTimeout(() => {
+        container.classList.add("beating");
+      }, totalAppearMs));
+
+      // Переливание цветов после появления
+      shimmerInterval = setInterval(() => {
+        for (let k = 0; k < 6; k++) {
+          const pick = items[Math.floor(Math.random() * items.length)];
+          if (!pick || !pick.el.classList.contains("visible")) continue;
+          pick.el.classList.remove("bright", "white", "dim");
+          const c = colorClasses[Math.floor(Math.random() * colorClasses.length)];
+          if (c) pick.el.classList.add(c);
+        }
+      }, 450);
     }
-    measure.remove();
 
-    // Сначала контур по часовой стрелке, затем заполнение внутри
-    items.sort((a, b) => {
-      if (a.isEdge !== b.isEdge) return a.isEdge ? -1 : 1;
-      return a.cw - b.cw;
-    });
-
-    const colorClasses = ["", "bright", "white", "dim"];
-    items.forEach((item, idx) => {
-      setTimeout(() => {
-        item.el.classList.add("visible");
-        const rnd = Math.random();
-        if (rnd < 0.14) item.el.classList.add("white");
-        else if (rnd < 0.42) item.el.classList.add("bright");
-        else if (rnd < 0.7) item.el.classList.add("dim");
-      }, 200 + idx * 55);
-    });
-
-    // Переливание цветов после появления
-    setInterval(() => {
-      for (let k = 0; k < 6; k++) {
+    // Вспышка ярких слов при нажатии на экран
+    document.body.addEventListener("pointerdown", () => {
+      if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light");
+      for (let k = 0; k < 14; k++) {
         const pick = items[Math.floor(Math.random() * items.length)];
         if (!pick || !pick.el.classList.contains("visible")) continue;
-        pick.el.classList.remove("bright", "white", "dim");
-        const c = colorClasses[Math.floor(Math.random() * colorClasses.length)];
-        if (c) pick.el.classList.add(c);
+        pick.el.classList.remove("dim");
+        pick.el.classList.add(Math.random() < 0.4 ? "white" : "bright");
       }
-    }, 450);
+    });
+
+    requestAnimationFrame(() => buildHeart());
+    window.addEventListener("resize", () => requestAnimationFrame(buildHeart));
+    if (tg && tg.onEvent) {
+      tg.onEvent("viewportChanged", () => requestAnimationFrame(buildHeart));
+    }
   </script>
 </body>
 </html>
