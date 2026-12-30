@@ -18,7 +18,7 @@
       background: #000;
       overflow: hidden;
       overscroll-behavior: none;
-      touch-action: manipulation;
+      touch-action: none;
       user-select: none;
       -webkit-user-select: none;
     }
@@ -35,6 +35,7 @@
       position: relative;
       width: min(94vw, 82dvh, 460px);
       aspect-ratio: 1.06 / 1;
+      touch-action: none;
       will-change: transform;
     }
     #heart.beating {
@@ -49,31 +50,68 @@
     }
     .word {
       position: absolute;
+      pointer-events: none;
+      will-change: transform;
+      transform: translate3d(0px, 0px, 0) translate(-50%, -50%);
+    }
+    .word-text {
+      display: inline-block;
       white-space: nowrap;
-      font-size: clamp(7.5px, 2.25vw, 10.5px);
+      font-size: clamp(7.5px, 2.2vw, 10.5px);
       font-weight: 500;
-      line-height: 1;
+      line-height: 1.1;
       letter-spacing: 0.01em;
-      transform: translate(-50%, -50%) scale(0.8);
       opacity: 0;
+      transform: scale(0.82);
       color: #a11226;
-      transition: opacity 0.55s ease, transform 0.55s ease, color 0.75s ease, text-shadow 0.75s ease;
+      transition: opacity 0.55s ease, transform 0.35s ease, color 0.4s ease, text-shadow 0.4s ease;
     }
-    .word.visible {
+    .word-text.visible {
       opacity: 1;
-      transform: translate(-50%, -50%) scale(1);
+      transform: scale(1);
     }
-    .word.bright {
+    .word-text.bright {
       color: #ff2b4a;
       text-shadow: 0 0 8px rgba(255, 43, 74, 0.8);
     }
-    .word.white {
+    .word-text.white {
       color: #ffe9ec;
       text-shadow: 0 0 10px rgba(255, 220, 225, 0.9);
     }
-    .word.dim {
+    .word-text.dim {
       color: #6b0d1b;
       text-shadow: none;
+    }
+    .word-text.wave-flash {
+      color: #ff6b86;
+      text-shadow: 0 0 12px rgba(255, 75, 110, 0.9);
+    }
+    .word-text.hovered {
+      color: #fff2f4;
+      text-shadow: 0 0 12px rgba(255, 60, 95, 0.95), 0 0 22px rgba(255, 43, 74, 0.55);
+      transform: scale(1.14);
+    }
+    .spark {
+      position: fixed;
+      pointer-events: none;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #fff0f3 0%, #ff2b4a 65%, transparent 100%);
+      box-shadow: 0 0 8px rgba(255, 43, 74, 0.9);
+      transform: translate(-50%, -50%);
+      animation: spark-float 0.75s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+      z-index: 10;
+    }
+    @keyframes spark-float {
+      0% {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+      }
+      100% {
+        opacity: 0;
+        transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, -36px))) scale(0.2);
+      }
     }
   </style>
 </head>
@@ -85,6 +123,7 @@
     if (tg) {
       tg.ready();
       tg.expand();
+      if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
       if (tg.setHeaderColor) tg.setHeaderColor("#000000");
       if (tg.setBackgroundColor) tg.setBackgroundColor("#000000");
     }
@@ -103,8 +142,14 @@
 
     let timers = [];
     let shimmerInterval = null;
+    let rafId = null;
     let items = [];
+    let waves = [];
     let lastW = 0;
+    let currentW = 0;
+    let currentH = 0;
+
+    const pointer = { active: false, x: 0, y: 0 };
 
     function clearAnimation() {
       timers.forEach(clearTimeout);
@@ -113,9 +158,148 @@
         clearInterval(shimmerInterval);
         shimmerInterval = null;
       }
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      waves = [];
       container.classList.remove("beating");
       container.innerHTML = "";
       items = [];
+    }
+
+    function toHeartCoords(clientX, clientY) {
+      const rect = container.getBoundingClientRect();
+      if (!rect.width || !rect.height || !currentW || !currentH) return null;
+      return {
+        x: ((clientX - rect.left) / rect.width) * currentW,
+        y: ((clientY - rect.top) / rect.height) * currentH
+      };
+    }
+
+    function spawnSparks(clientX, clientY) {
+      const count = 7;
+      for (let i = 0; i < count; i++) {
+        const spark = document.createElement("span");
+        spark.className = "spark";
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+        const dist = 18 + Math.random() * 28;
+        const dx = Math.cos(angle) * dist;
+        const dy = Math.sin(angle) * dist - (14 + Math.random() * 18);
+        spark.style.left = `${clientX}px`;
+        spark.style.top = `${clientY}px`;
+        spark.style.setProperty("--dx", `${dx.toFixed(1)}px`);
+        spark.style.setProperty("--dy", `${dy.toFixed(1)}px`);
+        document.body.appendChild(spark);
+        const cleanup = () => spark.remove();
+        spark.addEventListener("animationend", cleanup, { once: true });
+        setTimeout(cleanup, 900);
+      }
+    }
+
+    function tick(now) {
+      const R = Math.max(78, currentW * 0.24);
+      const maxOffset = 34;
+
+      // Advance expanding shockwaves
+      for (let i = waves.length - 1; i >= 0; i--) {
+        waves[i].radius += waves[i].speed;
+        if (waves[i].radius > waves[i].maxRadius) {
+          waves.splice(i, 1);
+        }
+      }
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item.visible) continue;
+
+        let ax = -item.ox * 0.10;
+        let ay = -item.oy * 0.10;
+        let shouldHover = false;
+
+        if (pointer.active) {
+          const dx = item.baseX + item.ox - pointer.x;
+          const dy = item.baseY + item.oy - pointer.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < R) {
+            const falloff = 1 - dist / R;
+            const force = falloff * falloff * 5.2;
+            if (dist < 0.001) {
+              const fallbackAngle = (i * 2.39996) % (Math.PI * 2);
+              ax += Math.cos(fallbackAngle) * force;
+              ay += Math.sin(fallbackAngle) * force;
+            } else {
+              ax += (dx / dist) * force;
+              ay += (dy / dist) * force;
+            }
+            if (falloff > 0.18) shouldHover = true;
+          }
+        }
+
+        if (shouldHover !== item.hovered) {
+          item.hovered = shouldHover;
+          item.textEl.classList.toggle("hovered", shouldHover);
+        }
+
+        for (let wIdx = 0; wIdx < waves.length; wIdx++) {
+          const wave = waves[wIdx];
+          const wdx = item.baseX - wave.x;
+          const wdy = item.baseY - wave.y;
+          const wd = Math.hypot(wdx, wdy);
+          if (Math.abs(wd - wave.radius) < 22) {
+            const strength = (1 - wave.radius / wave.maxRadius) * 2.6;
+            if (wd < 0.001) {
+              const a = (i * 2.39996) % (Math.PI * 2);
+              item.vx += Math.cos(a) * strength;
+              item.vy += Math.sin(a) * strength;
+            } else {
+              item.vx += (wdx / wd) * strength;
+              item.vy += (wdy / wd) * strength;
+            }
+            item.flashUntil = now + 280;
+            if (!item.flashing) {
+              item.flashing = true;
+              item.textEl.classList.add("wave-flash");
+            }
+          }
+        }
+
+        if (item.flashing && now >= item.flashUntil) {
+          item.flashing = false;
+          item.textEl.classList.remove("wave-flash");
+        }
+
+        item.vx = (item.vx + ax) * 0.78;
+        item.vy = (item.vy + ay) * 0.78;
+        item.ox += item.vx;
+        item.oy += item.vy;
+
+        const mag = Math.hypot(item.ox, item.oy);
+        if (mag > maxOffset) {
+          const scale = maxOffset / mag;
+          item.ox *= scale;
+          item.oy *= scale;
+        }
+
+        if (Math.abs(item.ox) < 0.05 && Math.abs(item.vx) < 0.05) {
+          item.ox = 0;
+          item.vx = 0;
+        }
+        if (Math.abs(item.oy) < 0.05 && Math.abs(item.vy) < 0.05) {
+          item.oy = 0;
+          item.vy = 0;
+        }
+
+        const tx = item.ox.toFixed(2);
+        const ty = item.oy.toFixed(2);
+        const transformVal = `translate3d(${tx}px, ${ty}px, 0) translate(-50%, -50%)`;
+        if (item.lastTransform !== transformVal) {
+          item.lastTransform = transformVal;
+          item.el.style.transform = transformVal;
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
     }
 
     function buildHeart() {
@@ -125,34 +309,56 @@
       if (W < 40 || H < 40) return;
       if (Math.abs(W - lastW) < 4 && items.length > 0) return;
       lastW = W;
+      currentW = W;
+      currentH = H;
 
       clearAnimation();
 
-      const ROWS = W < 360 ? 19 : 21;
-
+      // Measure real rendered dimensions outside #heart (unscaled, no transition)
       const measure = document.createElement("span");
-      measure.className = "word";
+      measure.className = "word-text visible";
+      measure.style.position = "fixed";
+      measure.style.left = "-9999px";
+      measure.style.top = "-9999px";
       measure.style.visibility = "hidden";
-      container.appendChild(measure);
-      const widthCache = new Map();
-      const getWordWidth = (text) => {
-        if (widthCache.has(text)) return widthCache.get(text);
+      measure.style.transform = "none";
+      measure.style.transition = "none";
+      document.body.appendChild(measure);
+
+      const metrics = new Map();
+      let maxH = 0;
+      let minW = Infinity;
+      const sortedByWidth = [];
+
+      for (const text of phrases) {
         measure.textContent = text;
-        const w = measure.getBoundingClientRect().width;
-        widthCache.set(text, w);
-        return w;
-      };
+        const mRect = measure.getBoundingClientRect();
+        const w = Math.ceil(Math.max(mRect.width, measure.scrollWidth)) + 2;
+        const h = Math.ceil(mRect.height);
+        metrics.set(text, { w, h });
+        if (h > maxH) maxH = h;
+        if (w < minW) minW = w;
+        sortedByWidth.push({ text, w });
+      }
+      measure.remove();
+      sortedByWidth.sort((a, b) => a.w - b.w);
+
+      const usableH = H * 0.92;
+      const ROWS = Math.max(14, Math.min(19, Math.floor(usableH / (Math.max(1, maxH) * 1.55))));
+      const gap = Math.max(10, Math.round(W * 0.028));
+      const segInset = Math.max(5, Math.round(W * 0.014));
+      const rowPad = gap * 0.7;
 
       const xMin = -1.25, xMax = 1.25;
       const yTop = 1.22, yBottom = -1.04;
 
       for (let r = 0; r < ROWS; r++) {
         const y = yTop - (r / (ROWS - 1)) * (yTop - yBottom);
-        const topPx = (r / (ROWS - 1)) * (H * 0.92) + H * 0.04;
+        const topPx = (r / (ROWS - 1)) * usableH + H * 0.04;
 
         const segments = [];
         let start = null;
-        const STEPS = 200;
+        const STEPS = 220;
         for (let i = 0; i <= STEPS; i++) {
           const x = xMin + (i / STEPS) * (xMax - xMin);
           const inside = i < STEPS && inHeart(x, y);
@@ -163,20 +369,23 @@
           }
         }
 
+        const rowPlaced = [];
+
         for (const [sX, eX] of segments) {
-          const leftPx = ((sX - xMin) / (xMax - xMin)) * W;
-          const rightPx = ((eX - xMin) / (xMax - xMin)) * W;
+          const rawLeft = ((sX - xMin) / (xMax - xMin)) * W;
+          const rawRight = ((eX - xMin) / (xMax - xMin)) * W;
+          const leftPx = rawLeft + segInset;
+          const rightPx = rawRight - segInset;
           const segW = rightPx - leftPx;
-          if (segW < 22) continue;
+          if (segW < minW) continue;
 
           const chosen = [];
           let used = 0;
-          const gap = Math.max(4, W * 0.014);
           let attempts = 0;
 
-          while (attempts < 25) {
+          while (attempts < 28) {
             const text = phrases[Math.floor(Math.random() * phrases.length)];
-            const w = getWordWidth(text);
+            const w = metrics.get(text).w;
             const need = chosen.length === 0 ? w : used + gap + w;
             if (need <= segW) {
               chosen.push({ text, w });
@@ -185,31 +394,63 @@
               attempts++;
             }
           }
+
           if (chosen.length === 0) {
-            const fallback = "Te amo";
-            const w = getWordWidth(fallback);
-            if (w <= segW + 10) chosen.push({ text: fallback, w });
+            const fit = sortedByWidth.find((entry) => entry.w <= segW);
+            if (fit) {
+              chosen.push({ text: fit.text, w: fit.w });
+              used = fit.w;
+            }
           }
 
           let cursor = leftPx + (segW - used) / 2;
           chosen.forEach((entry, j) => {
             const cx = cursor + entry.w / 2;
+            const itemLeft = cx - entry.w / 2;
+            const itemRight = cx + entry.w / 2;
             cursor += entry.w + gap;
+
+            const overlaps = rowPlaced.some(
+              (p) => itemLeft < p.right + rowPad && itemRight > p.left - rowPad
+            );
+            if (overlaps) return;
+            rowPlaced.push({ left: itemLeft, right: itemRight });
+
             const normX = xMin + (cx / W) * (xMax - xMin);
             const cw = (Math.PI / 2 - Math.atan2(y - 0.25, normX) + 2 * Math.PI) % (2 * Math.PI);
             const isEdge = r <= 2 || r >= ROWS - 3 || j === 0 || j === chosen.length - 1;
 
             const el = document.createElement("span");
             el.className = "word";
-            el.textContent = entry.text;
             el.style.left = `${cx}px`;
             el.style.top = `${topPx}px`;
+
+            const textEl = document.createElement("span");
+            textEl.className = "word-text";
+            textEl.textContent = entry.text;
+            el.appendChild(textEl);
             container.appendChild(el);
-            items.push({ el, isEdge, cw });
+
+            items.push({
+              el,
+              textEl,
+              baseX: cx,
+              baseY: topPx,
+              ox: 0,
+              oy: 0,
+              vx: 0,
+              vy: 0,
+              hovered: false,
+              flashing: false,
+              flashUntil: 0,
+              visible: false,
+              lastTransform: "translate3d(0.00px, 0.00px, 0) translate(-50%, -50%)",
+              isEdge,
+              cw
+            });
           });
         }
       }
-      measure.remove();
 
       // Сначала контур по часовой стрелке, затем заполнение внутри
       items.sort((a, b) => {
@@ -220,11 +461,12 @@
       const stepDelay = Math.max(32, Math.min(55, Math.round(4200 / Math.max(1, items.length))));
       items.forEach((item, idx) => {
         const t = setTimeout(() => {
-          item.el.classList.add("visible");
+          item.visible = true;
+          item.textEl.classList.add("visible");
           const rnd = Math.random();
-          if (rnd < 0.14) item.el.classList.add("white");
-          else if (rnd < 0.42) item.el.classList.add("bright");
-          else if (rnd < 0.7) item.el.classList.add("dim");
+          if (rnd < 0.14) item.textEl.classList.add("white");
+          else if (rnd < 0.42) item.textEl.classList.add("bright");
+          else if (rnd < 0.7) item.textEl.classList.add("dim");
         }, 150 + idx * stepDelay);
         timers.push(t);
       });
@@ -238,26 +480,64 @@
       shimmerInterval = setInterval(() => {
         for (let k = 0; k < 6; k++) {
           const pick = items[Math.floor(Math.random() * items.length)];
-          if (!pick || !pick.el.classList.contains("visible")) continue;
-          pick.el.classList.remove("bright", "white", "dim");
+          if (!pick || !pick.visible) continue;
+          pick.textEl.classList.remove("bright", "white", "dim");
           const c = colorClasses[Math.floor(Math.random() * colorClasses.length)];
-          if (c) pick.el.classList.add(c);
+          if (c) pick.textEl.classList.add(c);
         }
       }, 450);
+
+      rafId = requestAnimationFrame(tick);
     }
 
-    // Вспышка ярких слов при нажатии на экран
-    document.body.addEventListener("pointerdown", () => {
-      if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light");
-      for (let k = 0; k < 14; k++) {
-        const pick = items[Math.floor(Math.random() * items.length)];
-        if (!pick || !pick.el.classList.contains("visible")) continue;
-        pick.el.classList.remove("dim");
-        pick.el.classList.add(Math.random() < 0.4 ? "white" : "bright");
+    // Touch & mouse interaction
+    document.body.addEventListener("pointerdown", (e) => {
+      const coords = toHeartCoords(e.clientX, e.clientY);
+      if (coords) {
+        pointer.active = true;
+        pointer.x = coords.x;
+        pointer.y = coords.y;
+        waves.push({
+          x: coords.x,
+          y: coords.y,
+          radius: 0,
+          maxRadius: Math.max(currentW, currentH) * 0.95,
+          speed: Math.max(5.5, currentW * 0.017)
+        });
       }
+      spawnSparks(e.clientX, e.clientY);
+      if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light");
     });
 
-    requestAnimationFrame(() => buildHeart());
+    document.body.addEventListener("pointermove", (e) => {
+      const coords = toHeartCoords(e.clientX, e.clientY);
+      if (!coords) return;
+      pointer.active = true;
+      pointer.x = coords.x;
+      pointer.y = coords.y;
+    });
+
+    const handlePointerEnd = (e) => {
+      if (e.pointerType !== "mouse") {
+        pointer.active = false;
+      }
+    };
+    window.addEventListener("pointerup", handlePointerEnd);
+    window.addEventListener("pointercancel", handlePointerEnd);
+    document.documentElement.addEventListener("pointerleave", () => {
+      pointer.active = false;
+    });
+    window.addEventListener("blur", () => {
+      pointer.active = false;
+    });
+
+    const start = () => requestAnimationFrame(buildHeart);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(start);
+    } else {
+      start();
+    }
+
     window.addEventListener("resize", () => requestAnimationFrame(buildHeart));
     if (tg && tg.onEvent) {
       tg.onEvent("viewportChanged", () => requestAnimationFrame(buildHeart));
